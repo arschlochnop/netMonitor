@@ -233,7 +233,10 @@ public enum TextExtractor {
         return nil
     }
 
-    private static let isoRegions: Set<String> = Set(Locale.isoRegionCodes)
+    /// ISO 3166-1 二位字母码（排除 "001" 这类数字区域码）
+    private static let isoRegions: Set<String> = Set(
+        Locale.Region.isoRegions.map(\.identifier).filter { $0.count == 2 && $0.allSatisfy(\.isLetter) }
+    )
 
     /// 文本中第一个独立出现、且是合法 ISO 3166 二位码的大写词，如 "1.2.3.4 JP" 中的 JP
     public static func countryCode(in text: String) -> String? {
