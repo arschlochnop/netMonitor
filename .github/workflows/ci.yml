@@ -27,6 +27,30 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then VERSION="${GITHUB_REF_NAME#v}"; fi
           scripts/build-app.sh "$VERSION"
 
+      - name: 冒烟测试（启动与防双开）
+        run: |
+          APP="$PWD/build/NetMonitor.app"
+          open "$APP"
+          sleep 8
+          FIRST=$(pgrep -x NetMonitor || true)
+          if [ -z "$FIRST" ]; then
+            echo "::warning::构建机上无法启动图形界面应用，跳过冒烟测试"
+            exit 0
+          fi
+          echo "第一个实例 PID: $FIRST"
+          # 直接再启动一份可执行文件（open 会复用已运行的实例，测不出防双开）
+          "$APP/Contents/MacOS/NetMonitor" &
+          SECOND=$!
+          sleep 8
+          if kill -0 "$SECOND" 2>/dev/null; then
+            echo "::error::第二个实例没有退出，防双开未生效"; kill "$SECOND"; exit 1
+          fi
+          if ! kill -0 "$FIRST" 2>/dev/null; then
+            echo "::error::第一个实例被误杀"; exit 1
+          fi
+          echo "防双开生效：第二个实例已退出，第一个实例（$FIRST）仍在运行"
+          kill "$FIRST"
+
       - name: 上传构建产物
         uses: actions/upload-artifact@v5
         with:

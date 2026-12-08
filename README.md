@@ -44,6 +44,7 @@ macOS 菜单栏工具：同时向多个境内、境外的 IP 查询接口发请�
 - **提醒方式**：菜单栏图标变化、系统通知、置顶强提醒弹窗（不受专注模式影响）、提示音。
 - **触发**：定时检测、手动检测、网络变化（切换 Wi‑Fi、VPN 上下线）与唤醒后自动补测。
 - **历史记录**：记录不符合、恢复、检测失败和 IP 变化，可导出 CSV。
+- **应用基础设施**（由 [MacAppShell](https://github.com/arschlochnop/MacAppShell) 提供）：防止重复启动、GitHub Releases 在线更新（SHA-256 / Bundle ID / 签名校验）、关于窗口、开机自启、配置备份与恢复、一键复制诊断信息与反馈问题。
 
 设计文档见 [docs/requirements.md](docs/requirements.md)，接口清单与实测记录见 [docs/endpoints.md](docs/endpoints.md)。
 
@@ -57,7 +58,7 @@ macOS 菜单栏工具：同时向多个境内、境外的 IP 查询接口发请�
 
 任选一处：
 
-- **Releases 页面**（推荐，无需登录）：在仓库右侧的 Releases 里下载最新的 `NetMonitor-版本号.zip`。
+- **Releases 页面**（推荐，无需登录）：在仓库右侧的 Releases 里下载最新的 `NetMonitor-v版本号-macOS-universal.zip`。
 - **Actions 构建产物**（每次提交都会生成，需要登录 GitHub）：打开仓库的 Actions 页面，点开最近一次成功的 CI，在页面底部 Artifacts 处下载 `NetMonitor`。下载到的是一个 zip，里面还套着一个 `NetMonitor-*.zip`，需要解压两次。
 
 ### 第 2 步：安装并放行
@@ -140,7 +141,7 @@ git push origin v0.2.0
 
 ## 配置与数据
 
-- 配置：`~/Library/Application Support/NetMonitor/config.json`，可在设置中导入 / 导出。
+- 配置：`~/Library/Application Support/NetMonitor/config.json`，可在“设置 › 通用 › 配置备份与恢复”中连同历史记录一起导出、导入。
 - 历史：`~/Library/Application Support/NetMonitor/history.jsonl`，默认保留 30 天。
 
 所有数据只存在本机。程序只向你配置的查询接口发请求，没有遥测。

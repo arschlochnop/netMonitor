@@ -1,6 +1,5 @@
 import AppKit
 import NetMonitorCore
-import ServiceManagement
 import SwiftUI
 
 // MARK: - 普通窗口（设置、历史）
@@ -13,6 +12,7 @@ final class WindowManager {
 
     func showSettings(probeID: UUID? = nil) {
         if let probeID { Monitor.shared.selectedProbeID = probeID }
+        Monitor.shared.launchAtLogin.refresh()
         show(id: "settings", title: "NetMonitor 设置", size: NSSize(width: 880, height: 660)) {
             SettingsView()
                 .environmentObject(Monitor.shared)
@@ -113,22 +113,6 @@ final class PopupController {
 
     func close() {
         panel?.orderOut(nil)
-    }
-}
-
-// MARK: - 登录时启动
-
-enum LoginItem {
-    static var isAvailable: Bool { Bundle.main.bundleURL.pathExtension == "app" }
-
-    static var isEnabled: Bool { SMAppService.mainApp.status == .enabled }
-
-    static func set(_ enabled: Bool) throws {
-        if enabled {
-            try SMAppService.mainApp.register()
-        } else {
-            try SMAppService.mainApp.unregister()
-        }
     }
 }
 

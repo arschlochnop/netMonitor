@@ -1,4 +1,6 @@
 import AppKit
+import MacAppShell
+import MacAppShellCore
 import NetMonitorCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -16,7 +18,9 @@ struct SettingsView: View {
             EndpointsSettingsView()
                 .tabItem { Label("查询接口", systemImage: "list.bullet") }
             UpdateSettingsView(updater: monitor.updater)
-                .tabItem { Label("更新", systemImage: "arrow.down.circle") }
+                .tabItem { Label("更新", systemImage: "arrow.triangle.2.circlepath") }
+            AboutSettingsView()
+                .tabItem { Label("关于", systemImage: "info.circle") }
         }
         .padding(12)
         .frame(minWidth: 820, minHeight: 600)
@@ -344,27 +348,11 @@ struct ProbeEditorView: View {
 @MainActor
 struct GeneralSettingsView: View {
     @EnvironmentObject var monitor: Monitor
-    @State private var loginEnabled = LoginItem.isEnabled
-    @State private var message: String?
 
     var body: some View {
         Form {
             Section("启动") {
-                Toggle("登录时自动启动", isOn: Binding(
-                    get: { loginEnabled },
-                    set: { value in
-                        do {
-                            try LoginItem.set(value)
-                            loginEnabled = LoginItem.isEnabled
-                        } catch {
-                            message = "设置开机启动失败：\(error.localizedDescription)"
-                        }
-                    }
-                ))
-                .disabled(!LoginItem.isAvailable)
-                if !LoginItem.isAvailable {
-                    Text("需以 .app 方式运行才能设置。").font(.caption).foregroundColor(.secondary)
-                }
+                LaunchAtLoginToggle("登录时自动启动", controller: monitor.launchAtLogin)
             }
 
             Section("检测") {
@@ -405,49 +393,28 @@ struct GeneralSettingsView: View {
             Section("数据") {
                 IntegerField(title: "历史记录保留", value: $monitor.config.historyRetentionDays,
                              range: Limits.historyRetentionDays, unit: "天")
-                LabeledContent("配置文件（JSON）") {
-                    HStack {
-                        Button("导入…") { importConfig() }
-                        Button("导出…") { exportConfig() }
-                        Button("在 Finder 中显示") {
-                            monitor.saveNow()
-                            NSWorkspace.shared.activateFileViewerSelecting([monitor.configURL])
-                        }
-                    }
-                }
             }
 
-            if let message {
-                Text(message).foregroundColor(ProbeStatus.mismatch.color)
+            Section {
+                ConfigBackupPanel(
+                    configuration: ConfigBackupConfiguration(
+                        appName: AppShellConfig.metadata.appName,
+                        dataDirectory: monitor.dataDirectory,
+                        fileNames: Monitor.backupFileNames
+                    )
+                ) { _ in
+                    // 恢复后立即重载检测点、接口和历史，不需要重启
+                    monitor.reloadFromDisk()
+                }
+            } header: {
+                Text("配置备份与恢复")
+            } footer: {
+                Text("备份包含检测点、查询接口、各项设置（config.json）和历史记录（history.jsonl）。")
+                    .font(.caption).foregroundColor(.secondary)
             }
         }
         .formStyle(.grouped)
         .task { await monitor.notifier.refreshStatus() }
-    }
-
-    private func importConfig() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.json]
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            try monitor.importConfig(from: url)
-            message = "已导入 \(url.lastPathComponent)"
-        } catch {
-            message = "导入失败：\(error.localizedDescription)"
-        }
-    }
-
-    private func exportConfig() {
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.json]
-        panel.nameFieldStringValue = "netmonitor-config.json"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            try monitor.exportConfig(to: url)
-            message = "已导出到 \(url.path)"
-        } catch {
-            message = "导出失败：\(error.localizedDescription)"
-        }
     }
 }
 
@@ -661,82 +628,32 @@ struct CustomEndpointEditor: View {
     }
 }
 
-// MARK: - 更新
+// MARK: - 关于
 
 @MainActor
-struct UpdateSettingsView: View {
-    @ObservedObject var updater: Updater
+struct AboutSettingsView: View {
+    @EnvironmentObject var monitor: Monitor
 
     var body: some View {
-        Form {
-            Section("版本") {
-                LabeledContent("当前版本", value: Updater.currentVersionString)
-                LabeledContent("最新版本") {
-                    Text(updater.latest.map { $0.version?.description ?? $0.tagName } ?? "—")
+        VStack(spacing: 0) {
+            AboutView(
+                metadata: AppShellConfig.metadata,
+                extraDiagnostics: { monitor.diagnosticsFields() },
+                onCheckForUpdates: {
+                    let updater = monitor.updater
+                    Task { await updater.check(userInitiated: true, presentAlert: true) }
                 }
-                if let date = updater.lastChecked {
-                    LabeledContent("上次检查", value: Format.dateTime.string(from: date))
-                }
-                HStack {
-                    Button("检查更新") { Task { await updater.check(userInitiated: true) } }
-                        .disabled(updater.state == .checking || updater.state == .downloading || updater.state == .installing)
-                    if updater.state == .checking { ProgressView().controlSize(.small) }
-                    Spacer()
-                    Text(statusText).foregroundColor(statusColor)
-                }
-            }
-
-            if case .available(let release) = updater.state {
-                Section("新版本 \(release.version?.description ?? release.tagName)") {
-                    if let body = release.body, !body.isEmpty {
-                        ScrollView {
-                            Text(body).font(.callout).textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .frame(maxHeight: 160)
-                    }
-                    HStack {
-                        Button("下载并安装") { Task { await updater.downloadAndInstall(release) } }
-                            .keyboardShortcut(.defaultAction)
-                            .disabled(!updater.canInstall)
-                        Button("跳过此版本") { updater.skip(release) }
-                        Button("在 GitHub 查看") { NSWorkspace.shared.open(release.htmlURL) }
-                    }
-                    if !updater.canInstall {
-                        Text("当前不是以 .app 方式运行，请到 GitHub 手动下载。").font(.caption).foregroundColor(.secondary)
-                    }
-                }
-            }
-
-            Section("自动更新") {
-                Toggle("自动检查更新（每 6 小时）", isOn: $updater.autoCheck)
-                Toggle("发现新版本后自动下载并安装", isOn: $updater.autoInstall)
-                    .disabled(!updater.autoCheck)
-                Text("更新来自 GitHub Releases（\(Updater.repository)）。安装前会核对 SHA-256 校验值、Bundle ID 和版本号，校验不通过不会安装。安装时程序会自动退出并重新打开。")
+            )
+            Divider().padding(.horizontal, 40)
+            VStack(spacing: 8) {
+                Text("支持与诊断").font(.headline)
+                Text("反馈问题时会附上版本、系统和检测点数量等运行状态，不含 IP、归属地等隐私信息。")
                     .font(.caption).foregroundColor(.secondary)
+                DiagnosticsButtonsView(metadata: AppShellConfig.metadata, extraFields: { monitor.diagnosticsFields() })
             }
+            .padding(20)
+            Spacer(minLength: 0)
         }
-        .formStyle(.grouped)
-    }
-
-    private var statusText: String {
-        switch updater.state {
-        case .idle: return ""
-        case .checking: return "正在检查…"
-        case .upToDate: return "已是最新版本"
-        case .available: return "有新版本可用"
-        case .downloading: return "正在下载…"
-        case .installing: return "正在安装，即将重启…"
-        case .failed(let message): return message
-        }
-    }
-
-    private var statusColor: Color {
-        switch updater.state {
-        case .failed: return ProbeStatus.mismatch.color
-        case .available: return .accentColor
-        case .upToDate: return ProbeStatus.ok.color
-        default: return .secondary
-        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

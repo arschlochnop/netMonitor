@@ -1,0 +1,14 @@
+{
+  "pins" : [
+    {
+      "identity" : "macappshell",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/arschlochnop/MacAppShell.git",
+      "state" : {
+        "revision" : "eb9f456b99467f2e9d312c929f81a7fa22569ee6",
+        "version" : "1.0.0"
+      }
+    }
+  ],
+  "version" : 2
+}

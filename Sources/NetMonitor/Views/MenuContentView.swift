@@ -1,4 +1,6 @@
 import AppKit
+import MacAppShell
+import MacAppShellCore
 import NetMonitorCore
 import SwiftUI
 
@@ -118,6 +120,18 @@ struct MenuContentView: View {
                 .keyboardShortcut("y")
             MenuRowButton(title: "设置…", shortcut: "⌘,") { WindowManager.shared.showSettings() }
                 .keyboardShortcut(",")
+            Divider().padding(.vertical, 4).padding(.horizontal, 10)
+            MenuRowButton(title: "检查更新…") {
+                let updater = monitor.updater
+                Task { await updater.check(userInitiated: true, presentAlert: true) }
+            }
+            MenuRowButton(title: "关于 NetMonitor") { monitor.about.showWindow() }
+            MenuRowButton(title: "反馈问题…") {
+                DiagnosticsReporter.openGitHubIssue(
+                    metadata: AppShellConfig.metadata,
+                    extraFields: monitor.diagnosticsFields()
+                )
+            }
             MenuRowButton(title: "退出 NetMonitor", shortcut: "⌘Q") { NSApp.terminate(nil) }
                 .keyboardShortcut("q")
             if let error = monitor.lastError {
@@ -244,7 +258,7 @@ struct CheckTimeText: View {
 /// 有新版本时在菜单里显示一行
 @MainActor
 struct UpdateMenuRow: View {
-    @ObservedObject var updater: Updater
+    @ObservedObject var updater: GitHubUpdateChecker
 
     var body: some View {
         switch updater.state {

@@ -1,6 +1,8 @@
 import AppKit
 import Combine
 import Foundation
+import MacAppShell
+import MacAppShellCore
 import Network
 import NetMonitorCore
 
@@ -35,7 +37,11 @@ final class Monitor: ObservableObject {
 
     let notifier: Notifier
     let popup: PopupController
-    let updater: Updater
+    let updater: GitHubUpdateChecker
+    let launchAtLogin: LaunchAtLoginController
+    let about: AboutWindowController
+    /// 配置与历史所在目录（~/Library/Application Support/NetMonitor）
+    let dataDirectory: URL
     let configURL: URL
     private let historyFile: HistoryFile
     private var timer: Timer?
@@ -50,11 +56,20 @@ final class Monitor: ObservableObject {
     init() {
         notifier = Notifier()
         popup = PopupController()
-        updater = Updater()
+        // 后台发现新版本时用系统通知提示，不弹模态窗口打断用户
+        let updater = GitHubUpdateChecker(metadata: AppShellConfig.metadata, presentAlertOnBackgroundMatch: false)
+        self.updater = updater
+        launchAtLogin = LaunchAtLoginController()
+        about = AboutWindowController(
+            metadata: AppShellConfig.metadata,
+            extraDiagnostics: { Monitor.shared.diagnosticsFields() },
+            onCheckForUpdates: { Task { await updater.check(userInitiated: true, presentAlert: true) } }
+        )
         live = LiveState()
         historyStore = HistoryStore()
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("NetMonitor", isDirectory: true)
+        dataDirectory = support
         configURL = support.appendingPathComponent("config.json")
         historyFile = HistoryFile(url: support.appendingPathComponent("history.jsonl"))
         var loadError: String?
@@ -93,10 +108,13 @@ final class Monitor: ObservableObject {
         }
         notifier.setup()
 
-        updater.onNotify = { [weak self] title, body in
-            self?.notifier.post(title: title, body: body, probeID: nil, sound: false, actionable: false)
+        updater.onUpdateAvailable = { [weak self] release in
+            let version = release.version?.description ?? release.tagName
+            self?.notifier.post(title: "NetMonitor \(version) 可用",
+                                body: "点菜单栏图标 › 立即更新，或在设置 › 更新中查看。",
+                                probeID: nil, sound: false, actionable: false)
         }
-        updater.start()
+        updater.startScheduledChecks()
 
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
@@ -500,16 +518,39 @@ final class Monitor: ObservableObject {
         }
     }
 
-    func importConfig(from url: URL) throws {
-        let imported = try ConfigStore.load(from: url)
-        runtimes = [:]
-        config = imported.sanitized()
-        selectedProbeID = config.probes.first?.id
+    /// 参与备份与恢复的文件
+    static let backupFileNames = ["config.json", "history.jsonl"]
+
+    /// 从备份恢复后立即重载配置和历史，无需重启
+    func reloadFromDisk() {
+        saveWork?.cancel()
+        do {
+            let loaded = try ConfigStore.load(from: configURL)
+            runtimes = [:]
+            config = loaded
+            selectedProbeID = config.probes.first?.id
+            lastError = nil
+        } catch {
+            lastError = "恢复的配置无法读取：\(error.localizedDescription)"
+        }
+        pruneHistory()
+        publishLive()
         checkAll()
     }
 
-    func exportConfig(to url: URL) throws {
-        try ConfigStore.save(config, to: url)
+    /// 反馈问题时附带的运行状态。不含 IP、归属地等隐私信息。
+    func diagnosticsFields() -> [DiagnosticsField] {
+        let enabled = config.probes.filter(\.enabled).count
+        return [
+            DiagnosticsField(label: "检测点", value: "\(config.probes.count) 个（启用 \(enabled) 个）"),
+            DiagnosticsField(label: "自定义接口", value: "\(config.customEndpoints.count) 个"),
+            DiagnosticsField(label: "默认检测间隔", value: "\(config.defaultIntervalSeconds) 秒，超时 \(config.timeoutSeconds) 秒"),
+            DiagnosticsField(label: "全部暂停", value: config.allPaused ? "是" : "否"),
+            DiagnosticsField(label: "当前状态", value: overallStatus.title),
+            DiagnosticsField(label: "本机 IPv6", value: supportsIPv6.map { $0 ? "有" : "无" } ?? "未知"),
+            DiagnosticsField(label: "通知权限", value: notifier.statusText),
+            DiagnosticsField(label: "历史记录", value: "\(historyStore.events.count) 条"),
+        ]
     }
 
     // MARK: - 历史
